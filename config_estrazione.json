@@ -1,0 +1,21 @@
+{
+  "start_date": "2026-10-01",
+  "end_date": "2026-11-15",
+  "hashtag_query": ["manifestazione", "sciopero", "corteo", "protesta", "mobilitazione", "movimento17ottobre", "carovita"],
+  "hashtag_generici": ["fyp", "foryou", "foryoupage", "perte", "viral", "trend"],
+  "region_code": ["IT"],
+  "giorni_per_finestra": 7,
+
+  "espansione": {"attiva": true, "min_autori_collegati": 2, "max_utenti": 2000},
+  "interazioni_anche_espansione": true,
+  "max_pagine_follow": 50,
+  "max_pagine_interazioni": 10,
+
+  "limite_generale_giornaliero": 1000,
+  "limite_follow_giornaliero": 20000,
+  "riserva_quota": 20,
+  "pausa_secondi": 1.0,
+
+  "cartella_lavoro": "raccolta",
+  "cartella_csv": "dati_reali"
+}
