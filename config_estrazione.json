@@ -1,7 +1,7 @@
 {
   "start_date": "2026-10-01",
   "end_date": "2026-11-15",
-  "hashtag_query": ["manifestazione", "sciopero", "corteo", "protesta", "mobilitazione", "movimento17ottobre", "carovita"],
+  "hashtag_query": ["manifestazione", "sciopero", "corteo", "protesta", "mobilitazione", "movimento17ottobre", "carovita", ""],
   "hashtag_generici": ["fyp", "foryou", "foryoupage", "perte", "viral", "trend"],
   "region_code": ["IT"],
   "giorni_per_finestra": 7,

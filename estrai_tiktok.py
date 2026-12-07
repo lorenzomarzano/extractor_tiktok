@@ -189,16 +189,32 @@ class Client:
         self.token, self.scadenza = None, 0.0
 
     def _autentica(self) -> None:
-        r = self.s.post(TOKEN_URL, data={"client_key": self.key, "client_secret": self.secret,
-                                         "grant_type": "client_credentials"},
-                        headers={"Content-Type": "application/x-www-form-urlencoded"}, timeout=60)
+        for tentativo in range(5):
+            try:
+                r = self.s.post(TOKEN_URL, data={"client_key": self.key, "client_secret": self.secret,
+                                                 "grant_type": "client_credentials"},
+                                headers={"Content-Type": "application/x-www-form-urlencoded"}, timeout=60)
+            except (self.req.Timeout, self.req.ConnectionError):
+                r = None
+            if r is not None and r.status_code < 500:
+                break
+            attesa = 2 ** tentativo * 5
+            stato = f"HTTP {r.status_code}" if r is not None else "nessuna risposta"
+            print(f"[token] server TikTok non disponibile ({stato}), nuovo tentativo tra {attesa} s",
+                  file=sys.stderr)
+            time.sleep(attesa)
+        else:
+            raise RuntimeError("Il server di autenticazione di TikTok non risponde (errori 5xx o di rete "
+                               "ripetuti). Non è un problema di credenziali: riprovare più tardi o da "
+                               "un'altra rete.")
         try:
             p = r.json()
         except ValueError:
             p = {}
         if not r.ok or not p.get("access_token"):
-            raise RuntimeError(f"Autenticazione fallita (HTTP {r.status_code}, {p.get('error', '')}): "
-                               "controllare client key/secret e l'approvazione Research API")
+            dettaglio = p.get("error_description") or p.get("error") or r.text[:200]
+            raise RuntimeError(f"Autenticazione fallita (HTTP {r.status_code}: {dettaglio}). "
+                               "Controllare client key/secret e l'approvazione Research API")
         self.token = p["access_token"]
         self.scadenza = time.monotonic() + max(60, int(p.get("expires_in", 7200)) - 120)
 
@@ -283,10 +299,15 @@ def leggi_video(cfg) -> dict:
     t1 = datetime.combine(cfg["_fine"] + timedelta(days=1), datetime.min.time(), timezone.utc).timestamp()
     video = {}
     for file in sorted(cartella_video(cfg).glob("*.jsonl")):
-        for riga in file.read_text(encoding="utf-8").splitlines():
+        # split("\n") e non splitlines(): le descrizioni possono contenere caratteri
+        # come U+2028 che splitlines() tratta come "a capo", spezzando il JSON.
+        for n, riga in enumerate(file.read_text(encoding="utf-8").split("\n"), 1):
             if not riga.strip():
                 continue
-            v = json.loads(riga)
+            try:
+                v = json.loads(riga)
+            except json.JSONDecodeError as e:
+                raise RuntimeError(f"{file.name}, riga {n}: JSON non valido ({e})") from None
             tags = [norm_tag(h) for h in (v.get("hashtag_names") or [])]
             autore = norm_user(v.get("username"))
             ct = v.get("create_time")
@@ -336,13 +357,16 @@ def compatta(nome: str, el: dict):
             "hashtag_names": [norm_tag(h) for h in (el.get("hashtag_names") or [])]}
 
 
-def scarica_per_utenti(cfg, client, nome: str, utenti: list, max_pagine: int, riprova: bool, ferma=None):
+def scarica_per_utenti(cfg, client, nome: str, utenti: list, max_pagine: int, riprova: bool, ferma=None,
+                       da_rifare=None, extra=None):
     cart = cfg["_lavoro"] / "grezzi" / nome
     cart.mkdir(parents=True, exist_ok=True)
     da_fare = []
     for u in utenti:
         f = file_utente(cfg, nome, u)
-        if not f.exists() or (riprova and leggi_json(f, {}).get("stato") != "ok"):
+        rec = leggi_json(f) if f.exists() else None
+        if (rec is None or (riprova and rec.get("stato") != "ok")
+                or (da_rifare and rec.get("stato") == "ok" and da_rifare(rec))):
             da_fare.append(u)
     if not da_fare:
         return
@@ -351,7 +375,7 @@ def scarica_per_utenti(cfg, client, nome: str, utenti: list, max_pagine: int, ri
     for i, u in enumerate(da_fare, 1):
         try:
             r = scarica_utente(client, nome, u, max_pagine, ferma)
-            rec = {"utente": u, "stato": "ok", "completo": r["completo"],
+            rec = {"utente": u, "stato": "ok", "completo": r["completo"], **(extra or {}),
                    "elementi": [compatta(nome, e) for e in r["elementi"] if isinstance(e, dict)]}
             errori_di_fila = 0
         except ErroreAPI as e:
@@ -409,9 +433,9 @@ def fase_rete(cfg, client, riprova: bool) -> None:
     if not cfg["espansione"]["attiva"]:
         return
     esp = leggi_json(file_espansione(cfg))
-    if esp is None or esp.get("autori") != len(A):
+    if esp is None or esp.get("lista_autori") != A:
         E = calcola_espansione(cfg, A)
-        scrivi_atomico(file_espansione(cfg), json.dumps({"autori": len(A), "utenti": E,
+        scrivi_atomico(file_espansione(cfg), json.dumps({"autori": len(A), "lista_autori": A, "utenti": E,
                                                           "calcolato_utc": ora_utc()}, indent=1))
         print(f"[rete] espansione: {len(E)} non-autori collegati ad almeno "
               f"{cfg['espansione']['min_autori_collegati']} autori")
@@ -430,7 +454,11 @@ def fase_interazioni(cfg, client, riprova: bool) -> None:
     # liked: il cursor dell'API segue la data di creazione dei video, quindi ci si può
     # fermare quando un'intera pagina è precedente al periodo studiato.
     vecchia = lambda pagina: all((v.get("create_time") or 0) < t0 for v in pagina if isinstance(v, dict))
-    scarica_per_utenti(cfg, client, "liked", utenti, cfg["max_pagine_interazioni"], riprova, ferma=vecchia)
+    # una lista di like scaricata con uno start_date più tardo si è fermata troppo presto:
+    # se il periodo ora comincia prima, va riscaricata
+    troncata = lambda rec: rec.get("completo") and rec.get("dal", "0000-00-00") > cfg["start_date"]
+    scarica_per_utenti(cfg, client, "liked", utenti, cfg["max_pagine_interazioni"], riprova, ferma=vecchia,
+                       da_rifare=troncata, extra={"dal": cfg["start_date"]})
     scarica_per_utenti(cfg, client, "reposted", utenti, cfg["max_pagine_interazioni"], riprova)
 
 

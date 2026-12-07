@@ -131,7 +131,7 @@ Ogni file per utente contiene un campo `stato`:
 - `ok`: dati scaricati;
 - `non_disponibile`: lista privata, account inesistente o altro errore dell'API. Il codice d'errore è salvato nel file.
 
-## 6. File prodotti (`dati_reali/`)
+## 6. File prodotti (`output/`)
 
 | File                        | Colonne                                                                                                                                               | Note                                                                         |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -148,7 +148,7 @@ Ogni file per utente contiene un campo `stato`:
 Per usare questi dati nel modello, imposta in `abm.py`:
 
 ```python
-DATI = ROOT / "dati_reali"
+DATI = ROOT / "output"
 ```
 
 Imposta anche `CONFIG["T"]` alla durata del periodo raccolto, in ore e multiplo di 6. I video pubblicati oltre `T` vengono esclusi da `statistiche.py`.
