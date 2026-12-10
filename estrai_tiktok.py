@@ -14,6 +14,10 @@ Uso:  python estrai_tiktok.py tutto --config config_estrazione.json
 Credenziali: TIKTOK_CLIENT_KEY e TIKTOK_CLIENT_SECRET nel file .env accanto
 alla configurazione. Unica dipendenza esterna: requests.
 
+Un video entra nei dati SOLO perché ha almeno un hashtag di `hashtag_query`.
+Gli altri hashtag del video (anche #fyp, #perte, ...) restano in video.csv e
+video_hashtag.csv come semplice informazione, ma non decidono nulla.
+
 LIMITI DELL'API DA TENERE PRESENTI (vedi la guida):
   - l'API non restituisce l'ORA di like e repost: in like.csv e repost.csv si
     usa l'ora di pubblicazione del video (colonna orario_approssimato = 1);
@@ -50,7 +54,7 @@ ENDPOINT = {
 DEFAULT = {
     "cartella_lavoro": "raccolta",          # risposte grezze, ripresa, quota
     "cartella_csv": "dati_reali",           # CSV finali, da passare a carica_rete / da_csv
-    "hashtag_generici": ["fyp", "foryou", "foryoupage", "perte", "viral", "trend"],
+    "file_quota": None,                     # es. "quota_condivisa.json" per più raccolte con le stesse chiavi
     "region_code": [],                      # es. ["IT"]; vuoto = tutte le regioni
     "giorni_per_finestra": 7,               # 1..30; più piccolo = meno lavoro perso se la quota finisce
     "espansione": {"attiva": True, "min_autori_collegati": 2, "max_utenti": 2000},
@@ -62,8 +66,11 @@ DEFAULT = {
     "riserva_quota": 20,                    # richieste lasciate libere ogni giorno
     "pausa_secondi": 1.0,
     "max_errori_consecutivi": 25,
-    "max_hashtag_altro": 50,
+    "max_hashtag_altro": 50,                # hashtag non della query elencati in hashtag.csv
 }
+
+# voci di configurazioni vecchie, accettate ma ignorate
+VOCI_DISMESSE = {"hashtag_generici"}
 
 
 class QuotaEsaurita(Exception):
@@ -112,11 +119,15 @@ def norm_user(u) -> str:
 # --- configurazione --------------------------------------------------------------
 def carica_config(percorso: Path, override: dict) -> dict:
     grezza = json.loads(percorso.read_text(encoding="utf-8-sig"))
+    dismesse = sorted(VOCI_DISMESSE & set(grezza))
+    if dismesse:
+        print(f"Nota: {', '.join(dismesse)} non è più usato e viene ignorato; "
+              "si può togliere dalla configurazione.", file=sys.stderr)
+    grezza = {k: v for k, v in grezza.items() if k not in VOCI_DISMESSE}
     cfg = {**DEFAULT, **grezza}
     cfg["espansione"] = {**DEFAULT["espansione"], **grezza.get("espansione", {})}
     cfg.update({k: v for k, v in override.items() if v is not None})
     cfg["hashtag_query"] = [norm_tag(h) for h in cfg.get("hashtag_query", []) if norm_tag(h)]
-    cfg["hashtag_generici"] = [norm_tag(h) for h in cfg["hashtag_generici"] if norm_tag(h)]
     if not cfg["hashtag_query"]:
         raise ValueError("hashtag_query deve contenere almeno un hashtag")
     inizio, fine = date.fromisoformat(cfg["start_date"]), date.fromisoformat(cfg["end_date"])
@@ -135,6 +146,7 @@ def carica_config(percorso: Path, override: dict) -> dict:
     cfg["_lavoro"] = base / cfg["cartella_lavoro"]
     cfg["_csv"] = base / cfg["cartella_csv"]
     cfg["_base"] = base
+    cfg["_quota"] = base / cfg["file_quota"] if cfg.get("file_quota") else cfg["_lavoro"] / "quota.json"
     return cfg
 
 
@@ -509,9 +521,10 @@ def fase_csv(cfg) -> dict:
         return sorted(coppie, key=lambda p: (video[p[1]]["create_time"], p))
 
     ordinati = sorted(video.values(), key=lambda v: (v["create_time"], str(v["id"])))
+    # hashtag.csv è solo descrittivo: gli hashtag della query e i più frequenti tra gli altri
     freq = Counter(h for v in ordinati for h in set(v["hashtag_names"]))
-    q, g = cfg["hashtag_query"], [h for h in cfg["hashtag_generici"] if h not in cfg["hashtag_query"]]
-    altri = [h for h, _ in freq.most_common() if h not in set(q) | set(g)][:cfg["max_hashtag_altro"]]
+    q = cfg["hashtag_query"]
+    altri = [h for h, _ in freq.most_common() if h not in set(q)][:cfg["max_hashtag_altro"]]
     per_freq = lambda tags: sorted(tags, key=lambda h: (-freq[h], h))
 
     conteggio_video = Counter(v["username"] for v in ordinati)
@@ -529,8 +542,8 @@ def fase_csv(cfg) -> dict:
         "video_hashtag": scrivi_csv(out / "video_hashtag.csv", ["video_id", "hashtag"],
                                     ((v["id"], h) for v in ordinati for h in v["hashtag_names"])),
         "hashtag": scrivi_csv(out / "hashtag.csv", ["hashtag", "category", "n_video"],
-                              [(h, c, freq[h]) for c, tags in (("query", per_freq(q)), ("generico", per_freq(g)),
-                                                              ("altro", altri)) for h in tags]),
+                              [(h, c, freq[h]) for c, tags in (("query", per_freq(q)), ("altro", altri))
+                               for h in tags]),
         "like": scrivi_csv(out / "like.csv", ["user_id", "video_id", "liked_at", "orario_approssimato"],
                            ((u, v, iso(video[v]["create_time"]), 1) for u, v in interazioni("liked"))),
         "repost": scrivi_csv(out / "repost.csv", ["user_id", "video_id", "reposted_at", "orario_approssimato"],
@@ -543,7 +556,8 @@ def fase_csv(cfg) -> dict:
     }
     riepilogo = {"creato_utc": ora_utc(), "periodo": [cfg["start_date"], cfg["end_date"]],
                  "hashtag_query": cfg["hashtag_query"], "righe": n,
-                 "note": ["like/repost: liked_at e reposted_at = ora di pubblicazione del video "
+                 "note": ["video raccolti solo per hashtag_query: gli altri hashtag sono informativi",
+                          "like/repost: liked_at e reposted_at = ora di pubblicazione del video "
                           "(l'API non fornisce l'ora dell'interazione)",
                           "user_id = username TikTok in minuscolo"]}
     scrivi_atomico(out / "riepilogo_raccolta.json", json.dumps(riepilogo, indent=2, ensure_ascii=False))
@@ -561,7 +575,7 @@ def fase_stato(cfg) -> None:
     for nome, us in gruppi.items():
         stati = Counter((leggi_utente(cfg, nome, u) or {}).get("stato", "da_fare") for u in us)
         print(f"  {nome:<10} " + ", ".join(f"{k} {v}" for k, v in sorted(stati.items())))
-    q = Quota(cfg["_lavoro"] / "quota.json", cfg)
+    q = Quota(cfg["_quota"], cfg)
     print(f"Quota usata oggi ({Quota.oggi()} UTC): generale {q.usate('generale')}/{q.limiti['generale']}, "
           f"follow {q.usate('follow')}/{q.limiti['follow']}")
 
@@ -594,7 +608,7 @@ def main(argv=None, session=None) -> int:
         key, secret = os.getenv("TIKTOK_CLIENT_KEY"), os.getenv("TIKTOK_CLIENT_SECRET")
         if not key or not secret:
             raise ValueError("Mancano TIKTOK_CLIENT_KEY e TIKTOK_CLIENT_SECRET nel file .env")
-        client = Client(key, secret, Quota(cfg["_lavoro"] / "quota.json", cfg), cfg["pausa_secondi"], session)
+        client = Client(key, secret, Quota(cfg["_quota"], cfg), cfg["pausa_secondi"], session)
         if a.fase in ("video", "tutto"):
             fase_video(cfg, client)
         if a.fase in ("rete", "tutto"):
