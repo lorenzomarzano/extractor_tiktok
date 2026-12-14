@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import sys
@@ -57,8 +58,15 @@ DEFAULT = {
     "file_quota": None,                     # es. "quota_condivisa.json" per più raccolte con le stesse chiavi
     "region_code": [],                      # es. ["IT"]; vuoto = tutte le regioni
     "giorni_per_finestra": 7,               # 1..30; più piccolo = meno lavoro perso se la quota finisce
-    "espansione": {"attiva": True, "min_autori_collegati": 2, "max_utenti": 2000},
+    # direzione: "followers" = chi segue almeno un autore (può vedere i suoi video);
+    #            "entrambe" = anche chi è seguito da un autore (comportamento delle versioni precedenti)
+    # criterio:  "casuale" = campione casuale riproducibile (seme) tra i candidati;
+    #            "piu_collegati" = i candidati collegati a più autori
+    "espansione": {"attiva": True, "direzione": "entrambe", "min_autori_collegati": 2,
+                   "criterio": "piu_collegati", "max_utenti": 2000, "seme": 0},
     "interazioni_anche_espansione": True,
+    "max_utenti_interazioni": None,         # es. 2000: like/repost solo per un campione casuale; None = tutti
+    "seme_interazioni": 0,
     "max_pagine_follow": 50,                # x100 account per utente e per direzione
     "max_pagine_interazioni": 10,           # x100 video per utente e per endpoint
     "limite_generale_giornaliero": 1000,    # video, like, repost
@@ -141,6 +149,16 @@ def carica_config(percorso: Path, override: dict) -> dict:
               "conviene end_date di almeno 2-3 giorni fa.", file=sys.stderr)
     if not 1 <= int(cfg["giorni_per_finestra"]) <= 30:
         raise ValueError("giorni_per_finestra deve essere tra 1 e 30")
+    esp = cfg["espansione"]
+    if esp["direzione"] not in ("followers", "entrambe"):
+        raise ValueError("espansione.direzione deve essere \"followers\" o \"entrambe\"")
+    if esp["criterio"] not in ("casuale", "piu_collegati"):
+        raise ValueError("espansione.criterio deve essere \"casuale\" o \"piu_collegati\"")
+    if int(esp["min_autori_collegati"]) < 1 or int(esp["max_utenti"]) < 0:
+        raise ValueError("espansione: min_autori_collegati >= 1 e max_utenti >= 0")
+    m = cfg.get("max_utenti_interazioni")
+    if m is not None and int(m) < 1:
+        raise ValueError("max_utenti_interazioni deve essere un intero positivo oppure null")
     cfg["_inizio"], cfg["_fine"] = inizio, fine
     base = percorso.resolve().parent
     cfg["_lavoro"] = base / cfg["cartella_lavoro"]
@@ -414,26 +432,86 @@ def file_espansione(cfg) -> Path:
     return cfg["_lavoro"] / "espansione.json"
 
 
-def calcola_espansione(cfg, A: list) -> list:
-    """Non-autori collegati (in entrambe le direzioni) ad almeno k autori distinti:
-    sono i potenziali 'suscettibili' che non hanno pubblicato."""
-    autori_set, legami = set(A), {}
-    for nome in ("following", "followers"):
+def chiave_casuale(seme, utente: str) -> float:
+    """Numero pseudo-casuale in [0, 1) fisso per (seme, utente): ordinare per questa chiave
+    e prendere i primi N equivale a un campione casuale semplice, riproducibile e
+    STABILE (se la popolazione cambia un po', il campione cambia solo un po')."""
+    return int(hashlib.sha1(f"{seme}:{utente}".encode()).hexdigest()[:15], 16) / 16 ** 15
+
+
+def campione(popolazione, n, seme) -> list:
+    if n is None or len(popolazione) <= n:
+        return list(popolazione)
+    return sorted(popolazione, key=lambda u: chiave_casuale(seme, u))[:int(n)]
+
+
+def parametri_espansione(cfg) -> dict:
+    e = cfg["espansione"]
+    return {k: e[k] for k in ("direzione", "min_autori_collegati", "criterio", "max_utenti", "seme")}
+
+
+def calcola_espansione(cfg, A: list) -> tuple[list, dict]:
+    """Non-autori collegati ad almeno k autori distinti: i potenziali 'suscettibili'.
+
+    direzione "followers": collegato = segue l'autore (compare tra i suoi followers),
+        quindi può vedere i suoi video, come nell'ABM;
+    direzione "entrambe":  anche chi è seguito dall'autore (versioni precedenti).
+    criterio "piu_collegati": i candidati con più autori collegati;
+    criterio "casuale": campione casuale semplice tra i candidati (chiave_casuale).
+
+    Con "casuale" non si tengono in memoria tutti i candidati (con migliaia di autori
+    possono essere milioni): si conservano solo quelli con chiave sotto una soglia che
+    si abbassa quando sono troppi. Poiché la chiave di un utente non cambia, i conteggi
+    dei candidati rimasti sono esatti e il risultato coincide con il campione casuale."""
+    e = cfg["espansione"]
+    k, cap, seme = int(e["min_autori_collegati"]), int(e["max_utenti"]), e["seme"]
+    liste = ("followers",) if e["direzione"] == "followers" else ("following", "followers")
+    autori_set = set(A)
+    casuale = e["criterio"] == "casuale"
+    limite_memoria = max(200_000, 50 * cap)
+    soglia, conta = 1.0, Counter()
+    for nome in liste:
         for a in A:
             rec = leggi_utente(cfg, nome, a)
-            if rec and rec["stato"] == "ok":
-                for x in rec["elementi"]:
-                    if x and x not in autori_set:
-                        legami.setdefault(x, set()).add(a)
-    k, cap = cfg["espansione"]["min_autori_collegati"], cfg["espansione"]["max_utenti"]
-    scelti = sorted((u for u, s in legami.items() if len(s) >= k), key=lambda u: (-len(legami[u]), u))
-    return scelti[:cap]
+            if not rec or rec["stato"] != "ok":
+                continue
+            for x in set(rec["elementi"]):
+                if not x or x in autori_set:
+                    continue
+                if casuale and chiave_casuale(seme, x) >= soglia:
+                    continue
+                conta[x] += 1
+            if casuale and len(conta) > limite_memoria:
+                chiavi = sorted(chiave_casuale(seme, u) for u in conta)
+                soglia = chiavi[len(chiavi) // 2]
+                conta = Counter({u: c for u, c in conta.items() if chiave_casuale(seme, u) < soglia})
+    candidati = [u for u, c in conta.items() if c >= k]
+    if casuale:
+        scelti = sorted(candidati, key=lambda u: chiave_casuale(seme, u))[:cap]
+        if soglia < 1.0 and len(scelti) < cap:
+            print("[rete] attenzione: candidati insufficienti dopo il filtro di memoria; "
+                  "abbassare min_autori_collegati o max_utenti", file=sys.stderr)
+    else:
+        scelti = sorted(candidati, key=lambda u: (-conta[u], u))[:cap]
+    distribuzione = Counter(min(conta[u], 5) for u in scelti)
+    info = {"candidati_visti": len(candidati) if soglia == 1.0 else None,
+            "autori_collegati_tra_gli_scelti": {("5+" if c == 5 else str(c)): n
+                                                for c, n in sorted(distribuzione.items())}}
+    return scelti, info
 
 
 def utenti_rete(cfg) -> tuple[list, list]:
     A = autori(cfg)
     esp = leggi_json(file_espansione(cfg))
     return A, (esp["utenti"] if esp else [])
+
+
+def utenti_interazioni(cfg) -> list:
+    """Utenti di cui scaricare like e repost: tutti, oppure un campione casuale
+    riproducibile di max_utenti_interazioni tra autori (+ espansione)."""
+    A, E = utenti_rete(cfg)
+    popolazione = A + ([u for u in E if u not in set(A)] if cfg["interazioni_anche_espansione"] else [])
+    return campione(popolazione, cfg.get("max_utenti_interazioni"), f"interazioni-{cfg['seme_interazioni']}")
 
 
 def fase_rete(cfg, client, riprova: bool) -> None:
@@ -445,12 +523,16 @@ def fase_rete(cfg, client, riprova: bool) -> None:
     if not cfg["espansione"]["attiva"]:
         return
     esp = leggi_json(file_espansione(cfg))
-    if esp is None or esp.get("lista_autori") != A:
-        E = calcola_espansione(cfg, A)
-        scrivi_atomico(file_espansione(cfg), json.dumps({"autori": len(A), "lista_autori": A, "utenti": E,
-                                                          "calcolato_utc": ora_utc()}, indent=1))
-        print(f"[rete] espansione: {len(E)} non-autori collegati ad almeno "
-              f"{cfg['espansione']['min_autori_collegati']} autori")
+    par = parametri_espansione(cfg)
+    # si ricalcola se cambiano gli autori O i parametri dell'espansione
+    if esp is None or esp.get("lista_autori") != A or esp.get("parametri") != par:
+        E, info = calcola_espansione(cfg, A)
+        scrivi_atomico(file_espansione(cfg), json.dumps({"autori": len(A), "lista_autori": A, "parametri": par,
+                                                          "utenti": E, **info, "calcolato_utc": ora_utc()},
+                                                         indent=1))
+        verbo = "segue" if par["direzione"] == "followers" else "è collegato a"
+        print(f"[rete] espansione ({par['criterio']}): {len(E)} non-autori; ognuno {verbo} almeno "
+              f"{par['min_autori_collegati']} autori. Autori collegati: {info['autori_collegati_tra_gli_scelti']}")
     else:
         E = esp["utenti"]
     scarica_per_utenti(cfg, client, "following", E, cfg["max_pagine_follow"], riprova)
@@ -461,8 +543,11 @@ def fase_interazioni(cfg, client, riprova: bool) -> None:
     A, E = utenti_rete(cfg)
     if not A:
         raise RuntimeError("Nessun autore: eseguire prima le fasi video e rete")
-    utenti = A + (E if cfg["interazioni_anche_espansione"] else [])
-    t0 = datetime.combine(cfg["_inizio"], datetime.min.time(), timezone.utc).timestamp()
+    utenti = utenti_interazioni(cfg)
+    if cfg.get("max_utenti_interazioni"):
+        print(f"[interazioni] campione casuale di {len(utenti)} utenti "
+              f"(su {len(A) + (len(E) if cfg['interazioni_anche_espansione'] else 0)})")
+    t0 =datetime.combine(cfg["_inizio"], datetime.min.time(), timezone.utc).timestamp()
     # liked: il cursor dell'API segue la data di creazione dei video, quindi ci si può
     # fermare quando un'intera pagina è precedente al periodo studiato.
     vecchia = lambda pagina: all((v.get("create_time") or 0) < t0 for v in pagina if isinstance(v, dict))
@@ -556,6 +641,10 @@ def fase_csv(cfg) -> dict:
     }
     riepilogo = {"creato_utc": ora_utc(), "periodo": [cfg["start_date"], cfg["end_date"]],
                  "hashtag_query": cfg["hashtag_query"], "righe": n,
+                 "espansione": {"attiva": cfg["espansione"]["attiva"], **parametri_espansione(cfg)},
+                 "interazioni": {"anche_espansione": cfg["interazioni_anche_espansione"],
+                                 "max_utenti": cfg.get("max_utenti_interazioni"),
+                                 "seme": cfg["seme_interazioni"]},
                  "note": ["video raccolti solo per hashtag_query: gli altri hashtag sono informativi",
                           "like/repost: liked_at e reposted_at = ora di pubblicazione del video "
                           "(l'API non fornisce l'ora dell'interazione)",
@@ -570,8 +659,9 @@ def fase_stato(cfg) -> None:
     fatte, tot = finestre_completate(cfg)
     print(f"Finestre video: {fatte}/{tot}")
     A, E = utenti_rete(cfg) if fatte else ([], [])
-    print(f"Autori: {len(A)}   utenti di espansione: {len(E)}")
-    gruppi = {"following": A + E, "followers": A, "liked": A + E, "reposted": A + E}
+    I = utenti_interazioni(cfg) if fatte else []
+    print(f"Autori: {len(A)}   utenti di espansione: {len(E)}   utenti per like/repost: {len(I)}")
+    gruppi = {"following": A + E, "followers": A, "liked": I, "reposted": I}
     for nome, us in gruppi.items():
         stati = Counter((leggi_utente(cfg, nome, u) or {}).get("stato", "da_fare") for u in us)
         print(f"  {nome:<10} " + ", ".join(f"{k} {v}" for k, v in sorted(stati.items())))

@@ -41,27 +41,34 @@ TIKTOK_CLIENT_SECRET=il_tuo_client_secret
 
 ## 3. Configurazione (`config_estrazione.json`)
 
-| Campo                               | Significato                                                                                                                                                                                                                                                      | Esempio                            |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `start_date`, `end_date`        | Periodo da raccogliere, estremi inclusi (date UTC, formato `AAAA-MM-GG`). `end_date` deve essere di almeno 2–3 giorni fa: l'API mostra i video nuovi fino a 48 ore dopo la pubblicazione.                                                                   | `"2026-10-01"`, `"2026-11-15"` |
-| `hashtag_query`                   | Hashtag della protesta. Un video viene raccolto se e solo se ne ha almeno uno. Il `#` e le maiuscole non contano. Gli altri hashtag del video (anche #fyp, #perte…) restano nei CSV come informazione, ma non decidono nulla.                                 | `["sciopero", "corteo"]`         |
-| `region_code`                     | Paesi da cui sono stati pubblicati i video. Lista vuota = tutti i paesi.                                                                                                                                                                                         | `["IT"]`                         |
-| `giorni_per_finestra`             | Il periodo viene diviso in blocchi di questa durata (da 1 a 30 giorni). Con blocchi più piccoli si perde meno lavoro se la quota finisce a metà.                                                                                                               | `7`                              |
-| `espansione.attiva`               | Aggiunge alla rete utenti che non hanno pubblicato video di protesta (vedi §5).                                                                                                                                                                                 | `true`                           |
-| `espansione.min_autori_collegati` | Un utente viene aggiunto se segue, o è seguito da, almeno questo numero di autori.                                                                                                                                                                              | `2`                              |
-| `espansione.max_utenti`           | Numero massimo di utenti aggiunti. Si tengono i più collegati.                                                                                                                                                                                                  | `2000`                           |
-| `interazioni_anche_espansione`    | Scarica like e repost anche degli utenti aggiunti, non solo degli autori.                                                                                                                                                                                        | `true`                           |
-| `max_pagine_follow`               | Pagine da 100 account per utente e per direzione (following/followers). Serve a limitare i profili enormi.                                                                                                                                                       | `50`                             |
-| `max_pagine_interazioni`          | Pagine da 100 video per utente, sia per i like sia per i repost.                                                                                                                                                                                                 | `10`                             |
-| `limite_generale_giornaliero`     | Quota giornaliera dell'API per video, like e repost.                                                                                                                                                                                                             | `1000`                           |
-| `limite_follow_giornaliero`       | Quota giornaliera dell'API per following e followers.                                                                                                                                                                                                            | `20000`                          |
-| `riserva_quota`                   | Richieste lasciate libere ogni giorno per sicurezza.                                                                                                                                                                                                             | `20`                             |
-| `pausa_secondi`                   | Attesa tra una richiesta e l'altra.                                                                                                                                                                                                                              | `1.0`                            |
-| `cartella_lavoro`                 | Dove vanno le risposte grezze e lo stato della raccolta.                                                                                                                                                                                                         | `"raccolta"`                     |
-| `cartella_csv`                    | Dove vanno i CSV finali.                                                                                                                                                                                                                                         | `"dati_reali"`                   |
-| `file_quota`                      | File in cui contare le richieste del giorno. Se fai più raccolte con le stesse chiavi (es. un paese per configurazione), indica in tutte lo stesso file, così la quota viene contata una volta sola. Se manca, si usa `quota.json` nella cartella di lavoro. | `"quota_condivisa.json"`         |
+| Campo | Significato | Esempio |
+|---|---|---|
+| `start_date`, `end_date` | Periodo da raccogliere, estremi inclusi (date UTC, formato `AAAA-MM-GG`). `end_date` deve essere di almeno 2–3 giorni fa: l'API mostra i video nuovi fino a 48 ore dopo la pubblicazione. | `"2026-10-01"`, `"2026-11-15"` |
+| `hashtag_query` | Hashtag della protesta. Un video viene raccolto se e solo se ne ha almeno uno. Il `#` e le maiuscole non contano. Gli altri hashtag del video (anche #fyp, #perte…) restano nei CSV come informazione, ma non decidono nulla. | `["sciopero", "corteo"]` |
+| `region_code` | Paesi da cui sono stati pubblicati i video. Lista vuota = tutti i paesi. | `["IT"]` |
+| `giorni_per_finestra` | Il periodo viene diviso in blocchi di questa durata (da 1 a 30 giorni). Con blocchi più piccoli si perde meno lavoro se la quota finisce a metà. | `7` |
+| `espansione.attiva` | Aggiunge alla rete utenti che non hanno pubblicato video di protesta, i "suscettibili" (vedi §5). | `true` |
+| `espansione.direzione` | `"followers"`: candidati = chi **segue** almeno un autore, cioè chi poteva vedere i suoi video (coerente con l'ABM). `"entrambe"`: anche chi è **seguito** da un autore (comportamento delle versioni precedenti, predefinito). | `"followers"` |
+| `espansione.min_autori_collegati` | Un candidato entra se è collegato ad almeno questo numero di autori. Con `1` si include ogni livello di esposizione. | `1` |
+| `espansione.criterio` | `"casuale"`: campione casuale riproducibile tra i candidati (consigliato: rispecchia tutti i livelli di esposizione). `"piu_collegati"`: i candidati collegati a più autori (predefinito, ma sovrarappresenta i più esposti). | `"casuale"` |
+| `espansione.max_utenti` | Numero massimo di utenti aggiunti. Consigliato: 1,5–3 volte il numero di autori, così gli attivi restano una minoranza della rete. | `30000` |
+| `espansione.seme` | Seme del campione casuale: stesso seme, stesso campione. | `0` |
+| `interazioni_anche_espansione` | Include gli utenti aggiunti tra quelli di cui scaricare like e repost, non solo gli autori. | `true` |
+| `max_utenti_interazioni` | Se indicato, like e repost si scaricano solo per un campione casuale di questi utenti (tra autori e, se attivo, espansione). Gli altri risultano `non_scaricato` in `copertura.csv` e `statistiche.py` toglie le loro interazioni anche dalle simulazioni. `null` = tutti. | `2000` |
+| `seme_interazioni` | Seme del campione per like e repost. | `0` |
+| `max_pagine_follow` | Pagine da 100 account per utente e per direzione (following/followers). Serve a limitare i profili enormi. | `50` |
+| `max_pagine_interazioni` | Pagine da 100 video per utente, sia per i like sia per i repost. | `10` |
+| `limite_generale_giornaliero` | Quota giornaliera dell'API per video, like e repost. | `1000` |
+| `limite_follow_giornaliero` | Quota giornaliera dell'API per following e followers. | `20000` |
+| `riserva_quota` | Richieste lasciate libere ogni giorno per sicurezza. | `20` |
+| `pausa_secondi` | Attesa tra una richiesta e l'altra. | `1.0` |
+| `cartella_lavoro` | Dove vanno le risposte grezze e lo stato della raccolta. | `"raccolta"` |
+| `cartella_csv` | Dove vanno i CSV finali. | `"dati_reali"` |
+| `file_quota` | File in cui contare le richieste del giorno. Se fai più raccolte con le stesse chiavi (es. un paese per configurazione), indica in tutte lo stesso file, così la quota viene contata una volta sola. Se manca, si usa `quota.json` nella cartella di lavoro. | `"quota_condivisa.json"` |
 
 Altri parametri facoltativi: `max_errori_consecutivi` (25) e `max_hashtag_altro` (50, quanti hashtag non della query elencare in `hashtag.csv`).
+
+I campioni casuali (espansione e interazioni) sono **stabili**: ogni utente ha un numero pseudo-casuale fisso (dipende solo da seme e username) e si prendono i più bassi. Se alzi `max_utenti` da 20.000 a 30.000, i primi 20.000 restano gli stessi e si scaricano solo i nuovi 10.000.
 
 > La voce `hashtag_generici` delle versioni precedenti non serve più: se è ancora nella configurazione viene ignorata (lo script lo segnala con una nota).
 
@@ -96,12 +103,12 @@ Lo script conta solo le richieste fatte da lui stesso. Se nello stesso giorno us
 
 ### Opzioni
 
-| Opzione              | Effetto                                                 |
-| -------------------- | ------------------------------------------------------- |
-| `--dry-run`        | Mostra le query sui video senza chiamare l'API          |
-| `--max-utenti N`   | Considera solo i primi N autori (per fare prove)        |
+| Opzione | Effetto |
+|---|---|
+| `--dry-run` | Mostra le query sui video senza chiamare l'API |
+| `--max-utenti N` | Considera solo i primi N autori (per fare prove) |
 | `--riprova-errori` | Scarica di nuovo gli utenti segnati `non_disponibile` |
-| `--config FILE`    | Usa un altro file di configurazione                     |
+| `--config FILE` | Usa un altro file di configurazione |
 
 ## 5. Le quattro fasi
 
@@ -109,9 +116,9 @@ Lo script conta solo le richieste fatte da lui stesso. Se nello stesso giorno us
 
 1. **`video`**: interroga l'endpoint dei video un blocco di date alla volta. Vengono tenuti i video con almeno un hashtag della query. Se la quota finisce a metà di un blocco, quel blocco viene rifatto per intero al giro successivo.
 2. **`rete`**: per ogni autore scarica chi segue (*following*) e da chi è seguito (*followers*).
-   Se l'espansione è attiva, aggiunge anche i non-autori collegati ad almeno `min_autori_collegati` autori, e di loro scarica chi seguono. Questi utenti sono i "suscettibili" del modello: senza di loro nella rete ci sarebbero solo utenti già attivi e `frazione_adottanti` varrebbe sempre 1.
-   L'elenco degli utenti aggiunti viene salvato in `raccolta/espansione.json` e ricalcolato solo se cambia il numero di autori.
-3. **`interazioni`**: per ogni utente della rete scarica i video a cui ha messo like e quelli che ha ripostato. Poi tiene solo quelli raccolti nella fase 1.
+   Se l'espansione è attiva, sceglie i suscettibili tra i non-autori collegati ad almeno `min_autori_collegati` autori (con `direzione: "followers"`: tra chi segue almeno un autore), secondo `criterio`, e di loro scarica chi seguono. Senza suscettibili nella rete ci sarebbero solo utenti già attivi e `frazione_adottanti` varrebbe sempre 1: non si potrebbero distinguere canale di rete ed esterno.
+   L'elenco degli utenti aggiunti viene salvato in `raccolta/espansione.json` (con i parametri usati e quanti autori segue ciascuno) e ricalcolato da solo se cambiano gli autori **o** i parametri dell'espansione.
+3. **`interazioni`**: per ogni utente della rete (o del campione `max_utenti_interazioni`) scarica i video a cui ha messo like e quelli che ha ripostato. Poi tiene solo quelli raccolti nella fase 1.
 4. **`csv`**: costruisce i file finali (§6).
 
 ### Struttura della cartella di lavoro
@@ -129,23 +136,22 @@ raccolta/
 ```
 
 Ogni file per utente contiene un campo `stato`:
-
 - `ok`: dati scaricati;
 - `non_disponibile`: lista privata, account inesistente o altro errore dell'API. Il codice d'errore è salvato nel file.
 
 ## 6. File prodotti (`dati_reali/`)
 
-| File                        | Colonne                                                                                                                                               | Note                                                                                                                                                                                  |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `utenti.csv`              | `user_id`, `ruolo`, `n_video`                                                                                                                   | `user_id` = username in minuscolo; `ruolo` = `autore` o `espansione`                                                                                                          |
-| `follow.csv`              | `follower_id`, `followed_id`                                                                                                                      | Solo i legami tra utenti di `utenti.csv`                                                                                                                                            |
-| `video.csv`               | `video_id`, `author_id`, `published_at`, `hashtag_names`, `region_code`, `view_count`, `like_count`, `share_count`, `comment_count` | `published_at` in ISO 8601 UTC; hashtag separati da `\|`                                                                                                                           |
-| `video_hashtag.csv`       | `video_id`, `hashtag`                                                                                                                             | Una riga per ogni coppia video–hashtag                                                                                                                                               |
-| `hashtag.csv`             | `hashtag`, `category`, `n_video`                                                                                                                | Solo descrittivo (l'ABM non lo legge). Categorie `query` (tutti gli hashtag della query) e `altro` (i `max_hashtag_altro` più frequenti tra gli altri), ordinate per frequenza |
-| `like.csv`                | `user_id`, `video_id`, `liked_at`, `orario_approssimato`                                                                                      | `liked_at` = ora di pubblicazione del video (vedi §7)                                                                                                                              |
-| `repost.csv`              | `user_id`, `video_id`, `reposted_at`, `orario_approssimato`                                                                                   | Come sopra                                                                                                                                                                            |
-| `copertura.csv`           | `user_id`, `ruolo`, `following`, `followers`, `liked`, `reposted`                                                                         | Stato del download per ogni utente; lo legge `statistiche.py`                                                                                                                       |
-| `riepilogo_raccolta.json` | —                                                                                                                                                    | Periodo, hashtag, numero di righe, note                                                                                                                                               |
+| File | Colonne | Note |
+|---|---|---|
+| `utenti.csv` | `user_id`, `ruolo`, `n_video` | `user_id` = username in minuscolo; `ruolo` = `autore` o `espansione` |
+| `follow.csv` | `follower_id`, `followed_id` | Solo i legami tra utenti di `utenti.csv` |
+| `video.csv` | `video_id`, `author_id`, `published_at`, `hashtag_names`, `region_code`, `view_count`, `like_count`, `share_count`, `comment_count` | `published_at` in ISO 8601 UTC; hashtag separati da `\|` |
+| `video_hashtag.csv` | `video_id`, `hashtag` | Una riga per ogni coppia video–hashtag |
+| `hashtag.csv` | `hashtag`, `category`, `n_video` | Solo descrittivo (l'ABM non lo legge). Categorie `query` (tutti gli hashtag della query) e `altro` (i `max_hashtag_altro` più frequenti tra gli altri), ordinate per frequenza |
+| `like.csv` | `user_id`, `video_id`, `liked_at`, `orario_approssimato` | `liked_at` = ora di pubblicazione del video (vedi §7) |
+| `repost.csv` | `user_id`, `video_id`, `reposted_at`, `orario_approssimato` | Come sopra |
+| `copertura.csv` | `user_id`, `ruolo`, `following`, `followers`, `liked`, `reposted` | Stato del download per ogni utente; lo legge `statistiche.py` |
+| `riepilogo_raccolta.json` | — | Periodo, hashtag, numero di righe, note |
 
 Per usare questi dati nel modello, imposta in `abm.py`:
 
@@ -166,27 +172,28 @@ Imposta anche `CONFIG["T"]` alla durata del periodo raccolto, in ore e multiplo 
 
 ## 8. Quanto tempo serve
 
-| Fase        | Quota                  | Costo indicativo                                     |
-| ----------- | ---------------------- | ---------------------------------------------------- |
-| video       | generale (1000/giorno) | ≥ 1 richiesta per blocco di date + 1 ogni 100 video |
-| rete        | follow (20.000/giorno) | ≥ 2 richieste per autore + 1 per utente aggiunto    |
-| interazioni | generale (1000/giorno) | ≥ 2 richieste per utente della rete                 |
+| Fase | Quota | Costo indicativo |
+|---|---|---|
+| video | generale (1000/giorno) | ≥ 1 richiesta per blocco di date + 1 ogni 100 video |
+| rete | follow (20.000/giorno) | ≥ 2 richieste per autore + 1 per utente aggiunto |
+| interazioni | generale (1000/giorno) | ≥ 2 richieste per utente della rete |
 
 Esempio: con 300 autori e 1000 utenti aggiunti, le interazioni costano almeno 2600 richieste, cioè circa 3 giorni di quota. Per fare prima:
+- usa `max_utenti_interazioni` (es. 2000: circa una settimana, qualunque sia la dimensione della rete);
+- abbassa `max_pagine_interazioni` (5) e `max_pagine_follow` (20): il risparmio è tutto sugli account con liste enormi.
 
-- riduci `espansione.max_utenti`;
-- oppure imposta `interazioni_anche_espansione: false`. In questo caso gli utenti aggiunti avranno like e repost non osservati, e `statistiche.py` ne tiene conto.
+`analizza_raccolta.py` stima i giorni che mancano dai dati già scaricati, senza usare quota.
 
 ## 9. Problemi frequenti
 
-| Messaggio                                            | Cosa fare                                                                                                                 |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `Mancano TIKTOK_CLIENT_KEY e TIKTOK_CLIENT_SECRET` | Controlla che `.env` sia nella cartella della configurazione e che i nomi delle variabili siano esatti                  |
-| `Autenticazione fallita`                           | Credenziali sbagliate o progetto Research API non ancora approvato                                                        |
-| `end_date deve essere nel passato`                 | Usa una data di almeno 2–3 giorni fa                                                                                     |
-| `Stop: quota giornaliera ...`                      | Normale: rilancia lo stesso comando dopo la mezzanotte UTC                                                                |
-| `N errori di fila con codice ...`                  | Probabile problema generale (permessi, parametri). Leggi il codice d'errore, correggi e rilancia con `--riprova-errori` |
-| `paginazione bloccata`                             | Problema temporaneo dell'API: rilancia; se si ripete, riduci `giorni_per_finestra`                                      |
-| `Nessun autore`                                    | La fase video non ha trovato video: controlla hashtag, periodo e `region_code` con `--dry-run`                        |
+| Messaggio | Cosa fare |
+|---|---|
+| `Mancano TIKTOK_CLIENT_KEY e TIKTOK_CLIENT_SECRET` | Controlla che `.env` sia nella cartella della configurazione e che i nomi delle variabili siano esatti |
+| `Autenticazione fallita` | Credenziali sbagliate o progetto Research API non ancora approvato |
+| `end_date deve essere nel passato` | Usa una data di almeno 2–3 giorni fa |
+| `Stop: quota giornaliera ...` | Normale: rilancia lo stesso comando dopo la mezzanotte UTC |
+| `N errori di fila con codice ...` | Probabile problema generale (permessi, parametri). Leggi il codice d'errore, correggi e rilancia con `--riprova-errori` |
+| `paginazione bloccata` | Problema temporaneo dell'API: rilancia; se si ripete, riduci `giorni_per_finestra` |
+| `Nessun autore` | La fase video non ha trovato video: controlla hashtag, periodo e `region_code` con `--dry-run` |
 
 Per errori dell'API non chiari, il `log_id` riportato nel messaggio serve se scrivi al supporto TikTok (Research-API@tiktok.com).

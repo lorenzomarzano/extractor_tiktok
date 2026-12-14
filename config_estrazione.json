@@ -5,15 +5,19 @@
   "region_code": ["IT"],
   "giorni_per_finestra": 7,
 
-  "espansione": {"attiva": true, "min_autori_collegati": 2, "max_utenti": 2000},
+  "espansione": {"attiva": true, "direzione": "followers", "min_autori_collegati": 1,
+                 "criterio": "casuale", "max_utenti": 30000, "seme": 0},
   "interazioni_anche_espansione": true,
-  "max_pagine_follow": 50, 
-  "max_pagine_interazioni": 10,
+  "max_utenti_interazioni": 2000,
+  "seme_interazioni": 0,
+  "max_pagine_follow": 20,
+  "max_pagine_interazioni": 5,
 
   "limite_generale_giornaliero": 1000,
   "limite_follow_giornaliero": 20000,
-  "riserva_quota": 20,
-  "pausa_secondi": 1.0,
+  "riserva_quota": 0,
+  "pausa_secondi": 0.5,
+  "file_quota": "quota_condivisa.json",
 
   "cartella_lavoro": "raccolta",
   "cartella_csv": "dati_reali"
